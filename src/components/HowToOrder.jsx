@@ -1,3 +1,5 @@
+import { useStoreSettings } from '../context/SettingsContext';
+
 const STEPS = [
   {
     num: '1',
@@ -20,6 +22,7 @@ const STEPS = [
 ];
 
 function HowToOrder() {
+  const { hariBuka, jamBuka, hariLibur } = useStoreSettings();
   return (
     <section style={{ background: '#F5EDD6', padding: '4rem 2rem' }}>
       <div style={{ maxWidth: 1100, margin: '0 auto' }}>
@@ -58,7 +61,7 @@ function HowToOrder() {
         </div>
 
         <p style={{ marginTop: '1.5rem', fontSize: '0.83rem', color: '#9b7054', textAlign: 'center', fontStyle: 'italic' }}>
-          Pesanan dikonfirmasi dalam ±5 menit via WhatsApp. Buka setiap hari kecuali Jumat, pukul 15.00–20.00 WIB.
+          Pesanan dikonfirmasi dalam ±5 menit via WhatsApp. Buka {hariBuka}, pukul {jamBuka}{hariLibur ? ` (libur ${hariLibur})` : ''}.
         </p>
       </div>
     </section>

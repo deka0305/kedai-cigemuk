@@ -3,6 +3,7 @@ import ProtectedAdminRoute from './components/ProtectedAdminRoute';
 import { AdminAuthProvider } from './context/AdminAuthContext';
 import { CartProvider } from './context/CartContext';
 import { MenuProvider } from './context/MenuContext';
+import { SettingsProvider } from './context/SettingsContext';
 import FloatingCart from './components/FloatingCart';
 import Home from './pages/Home';
 import AdminDashboard from './pages/AdminDashboard';
@@ -31,11 +32,13 @@ function AppRoutes() {
 function App() {
   return (
     <AdminAuthProvider>
-      <MenuProvider>
-        <CartProvider>
-          <AppRoutes />
-        </CartProvider>
-      </MenuProvider>
+      <SettingsProvider>
+        <MenuProvider>
+          <CartProvider>
+            <AppRoutes />
+          </CartProvider>
+        </MenuProvider>
+      </SettingsProvider>
     </AdminAuthProvider>
   );
 }

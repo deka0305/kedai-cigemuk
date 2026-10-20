@@ -130,7 +130,8 @@ export function exportMenusToExcel(menus) {
     Deskripsi: menu.desc,
     Harga: Number(menu.price || 0),
     Emoji: menu.emoji || DEFAULT_EMOJI,
-    Foto: menu.photoUrl || '-',
+    // data URL foto upload terlalu panjang untuk sel Excel (maks 32.767 karakter)
+    Foto: menu.photoUrl?.startsWith('data:') ? '(foto upload)' : menu.photoUrl || '-',
     Unggulan: menu.isSpecial ? 'Ya' : 'Tidak',
     Aktif: menu.isActive === false ? 'Tidak' : 'Ya',
     Urutan: Number(menu.sortOrder || 0)

@@ -1,17 +1,18 @@
 import { useState } from 'react';
 import { useCart } from '../context/CartContext';
 import { useMenu } from '../context/MenuContext';
+import { useStoreSettings } from '../context/SettingsContext';
 import { simpanOrder } from '../services/orderService';
 
-const TIPS = [
-  { icon: '➕', text: 'Tekan tombol + pada menu di atas untuk menambahkan ke pesanan.' },
-  { icon: '📅', text: 'Pilih tanggal dan jam pengambilan atau pengiriman yang kamu inginkan.' },
-  { icon: '💬', text: 'Tekan tombol hijau — pesanan langsung masuk ke WhatsApp kami.' },
-  { icon: '⏰', text: 'Kami buka Senin–Kamis & Sabtu–Minggu pukul 15.00–20.00 WIB.' },
-];
-
 function TipsBanner() {
+  const { hariBuka, jamBuka } = useStoreSettings();
   const [open, setOpen] = useState(false);
+  const TIPS = [
+    { icon: '➕', text: 'Tekan tombol + pada menu di atas untuk menambahkan ke pesanan.' },
+    { icon: '📅', text: 'Pilih tanggal dan jam pengambilan atau pengiriman yang kamu inginkan.' },
+    { icon: '💬', text: 'Tekan tombol hijau — pesanan langsung masuk ke WhatsApp kami.' },
+    { icon: '⏰', text: `Kami buka ${hariBuka} pukul ${jamBuka}.` },
+  ];
   return (
     <div style={{ marginBottom: '1.25rem', borderRadius: 14, border: '1px solid #E8D5B0', overflow: 'hidden', background: '#FFF9F0' }}>
       <button
@@ -39,6 +40,7 @@ function TipsBanner() {
 function OrderForm() {
   const { cart } = useCart();
   const { menuById } = useMenu();
+  const settings = useStoreSettings();
   const [form, setForm] = useState({
     nama: '',
     wa: '',
@@ -58,7 +60,7 @@ function OrderForm() {
     const item = menuById[id];
     return sum + (item?.price || 0) * qty;
   }, 0);
-  const ongkir = form.metode === 'delivery' ? 20000 : 0;
+  const ongkir = form.metode === 'delivery' ? Number(settings.ongkir || 0) : 0;
   const total = subtotal + ongkir;
   const inp = {
     background: '#FFF9F0',
@@ -99,7 +101,7 @@ Tanggal Pesanan: ${form.tanggal || '-'}
 
 *Detail:*
 ${items}
-${form.metode === 'delivery' ? '- Ongkos Kirim = Rp 20.000\n' : '- Ongkos Kirim = Gratis (Pickup)\n'}*Total: Rp ${total.toLocaleString('id-ID')}*
+${form.metode === 'delivery' ? `- Ongkos Kirim = Rp ${ongkir.toLocaleString('id-ID')}\n` : '- Ongkos Kirim = Gratis (Pickup)\n'}*Total: Rp ${total.toLocaleString('id-ID')}*
 
 Catatan: ${form.catatan || '-'}`;
   }
@@ -108,6 +110,7 @@ Catatan: ${form.catatan || '-'}`;
     const hasSpecialMenu = cartEntries.some(([id, qty]) => menuById[id]?.isSpecial && qty > 0);
     const validCart = Object.fromEntries(cartEntries);
 
+    if (settings.isClosed) return alert(settings.closedMessage);
     if (!form.nama) return alert('Nama tidak boleh kosong!');
     if (!form.wa) return alert('Nomor WhatsApp tidak boleh kosong!');
     if (!cartEntries.length) return alert('Pilih minimal 1 menu dulu! dengan menekan tombol + pada menu yang diinginkan');
@@ -138,7 +141,7 @@ Catatan: ${form.catatan || '-'}`;
     setOrderNumber(result.orderNumber);
 
     if (via === 'wa') {
-      window.open(`https://wa.me/6289667329000?text=${encodeURIComponent(buildWA(result.orderNumber))}`, '_blank');
+      window.open(`https://wa.me/${settings.waOrder}?text=${encodeURIComponent(buildWA(result.orderNumber))}`, '_blank');
     }
 
     setSukses(true);
@@ -176,6 +179,11 @@ Catatan: ${form.catatan || '-'}`;
           Isi <em style={{ color: '#C4703F' }}>Pesanan</em> Kamu
         </h2>
         <div style={{ width: 60, height: 3, background: '#D4943A', borderRadius: 4, marginBottom: '2.5rem' }} />
+        {settings.isClosed ? (
+          <div style={{ marginBottom: '1.25rem', borderRadius: 14, border: '1.5px solid #e21313', background: '#fff1ee', padding: '14px 16px', color: '#a0140f', fontWeight: 700, lineHeight: 1.6 }}>
+            🔴 {settings.closedMessage}
+          </div>
+        ) : null}
         <TipsBanner />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: '2rem' }}>
           <div>
@@ -203,7 +211,7 @@ Catatan: ${form.catatan || '-'}`;
                   {form.metode === 'delivery' && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', fontSize: '0.88rem', color: '#6B3A1F' }}>
                       <span>🚚 Ongkos Kirim</span>
-                      <strong style={{ color: '#3E1A06' }}>Rp 20.000</strong>
+                      <strong style={{ color: '#3E1A06' }}>Rp {ongkir.toLocaleString('id-ID')}</strong>
                     </div>
                   )}
                   {form.metode === 'pickup' && (
@@ -288,8 +296,8 @@ Catatan: ${form.catatan || '-'}`;
             <button
               type="button"
               onClick={() => handleOrder('wa')}
-              disabled={loading}
-              style={{ background: '#25D366', color: 'white', border: 'none', padding: 14, borderRadius: 12, cursor: 'pointer', fontFamily: 'Georgia,serif', fontSize: '1rem', fontWeight: 600, width: '100%', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+              disabled={loading || settings.isClosed}
+              style={{ opacity: settings.isClosed ? 0.5 : 1, background: '#25D366', color: 'white', border: 'none', padding: 14, borderRadius: 12, cursor: 'pointer', fontFamily: 'Georgia,serif', fontSize: '1rem', fontWeight: 600, width: '100%', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
             >
               💬 Pesan via WhatsApp
             </button>

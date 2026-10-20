@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { menuItems as fallbackMenuItems } from '../data/menu';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useMenu } from '../context/MenuContext';
+import { useStoreSettings } from '../context/SettingsContext';
+import { saveStoreSettings } from '../services/settingsService';
 import {
   deleteMenuById,
   exportMenusToExcel,
@@ -61,8 +63,46 @@ function MenuVisual({ menu, fallbackEmoji }) {
   return <span>{menu.emoji || fallbackEmoji}</span>;
 }
 
+// Foto disimpan sebagai data URL di dokumen menu (tanpa Firebase Storage).
+// ponytail: aman sampai ±100 menu berfoto; pindah ke Storage kalau koleksi menu jadi berat dimuat.
+async function compressImage(file, maxSize = 600, quality = 0.75) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
 function getOrderStatus(order) {
   return order.status || 'pending';
+}
+
+const ACTIVE_ORDER_STATUSES = ['pending', 'baru', 'diproses'];
+
+const QUICK_STATUS_ACTIONS = {
+  pending: [['diproses', '▶ Proses'], ['dibatalkan', '✕ Batal']],
+  baru: [['diproses', '▶ Proses'], ['dibatalkan', '✕ Batal']],
+  diproses: [['selesai', '✓ Selesai'], ['dibatalkan', '✕ Batal']]
+};
+
+const ORDER_METRICS = [
+  ['semua', 'Total order'],
+  ['baru', 'Order baru'],
+  ['diproses', 'Diproses'],
+  ['selesai', 'Selesai'],
+  ['dibatalkan', 'Dibatalkan']
+];
+
+function getWhatsAppLink(wa) {
+  const digits = String(wa || '').replace(/\D/g, '');
+  if (!digits) return null;
+  return `https://wa.me/${digits.startsWith('0') ? `62${digits.slice(1)}` : digits}`;
 }
 
 function formatCurrency(value) {
@@ -138,7 +178,9 @@ function AdminDashboard() {
   const [loadingOrders, setLoadingOrders] = useState(true);
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [editForm, setEditForm] = useState(EMPTY_ORDER_FORM);
-  const [filterStatus, setFilterStatus] = useState('semua');
+  const [filterStatus, setFilterStatus] = useState('aktif');
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderEditorOpen, setOrderEditorOpen] = useState(false);
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
   const [orderFeedback, setOrderFeedback] = useState('');
@@ -149,7 +191,46 @@ function AdminDashboard() {
   const [menuForm, setMenuForm] = useState(EMPTY_MENU_FORM);
   const [menuFeedback, setMenuFeedback] = useState('');
   const [menuBusyAction, setMenuBusyAction] = useState('');
+  const [menuEditorOpen, setMenuEditorOpen] = useState(false);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
+  const [menuSearch, setMenuSearch] = useState('');
+  const [menuFilter, setMenuFilter] = useState('semua');
   const [visitors, setVisitors] = useState([]);
+  const storeSettings = useStoreSettings();
+  // null = belum diedit, form ikut data terbaru dari Firestore
+  const [settingsDraft, setSettingsDraft] = useState(null);
+  const [settingsFeedback, setSettingsFeedback] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const settingsForm = settingsDraft || storeSettings;
+
+  function updateSettingsField(key, value) {
+    setSettingsDraft((current) => ({ ...(current || storeSettings), [key]: value }));
+    setSettingsFeedback('');
+  }
+
+  async function handleSaveSettings(event) {
+    event.preventDefault();
+    setSavingSettings(true);
+
+    try {
+      await saveStoreSettings(settingsForm);
+      setSettingsDraft(null);
+      setSettingsFeedback('Pengaturan tersimpan. Halaman publik langsung ikut berubah.');
+    } catch (error) {
+      setSettingsFeedback(error.message || 'Simpan pengaturan gagal.');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleToggleClosed() {
+    try {
+      await saveStoreSettings({ ...storeSettings, isClosed: !storeSettings.isClosed });
+      setSettingsFeedback(storeSettings.isClosed ? 'Toko dibuka kembali.' : 'Toko ditandai tutup hari ini.');
+    } catch (error) {
+      setSettingsFeedback(error.message || 'Gagal mengubah status toko.');
+    }
+  }
 
   useEffect(() => {
     const unsubscribe = subscribeOrders((incomingOrders) => {
@@ -166,10 +247,24 @@ function AdminDashboard() {
   }, []);
 
   const filteredOrders = useMemo(() => {
+    const keyword = orderSearch.trim().toLowerCase();
+
     return orders.filter((order) => {
-      const matchStatus = filterStatus === 'semua' || getOrderStatus(order) === filterStatus;
+      const status = getOrderStatus(order);
+      const matchStatus =
+        filterStatus === 'semua' ||
+        (filterStatus === 'aktif' ? ACTIVE_ORDER_STATUSES.includes(status) : status === filterStatus);
 
       if (!matchStatus) {
+        return false;
+      }
+
+      if (
+        keyword &&
+        ![order.nama, order.wa, order.orderNumber].some((field) =>
+          String(field || '').toLowerCase().includes(keyword)
+        )
+      ) {
         return false;
       }
 
@@ -185,7 +280,7 @@ function AdminDashboard() {
 
       return true;
     });
-  }, [filterDateFrom, filterDateTo, filterStatus, orders]);
+  }, [filterDateFrom, filterDateTo, filterStatus, orderSearch, orders]);
 
   const selectedOrder = useMemo(
     () => orders.find((order) => order.id === selectedOrderId) || null,
@@ -195,14 +290,8 @@ function AdminDashboard() {
   useEffect(() => {
     if (selectedOrder) {
       setEditForm(buildEditForm(selectedOrder));
-      return;
     }
-
-    if (orders[0] && !selectedOrderId) {
-      setSelectedOrderId(orders[0].id);
-      setEditForm(buildEditForm(orders[0]));
-    }
-  }, [orders, selectedOrder, selectedOrderId]);
+  }, [selectedOrder]);
 
   const salesByMenuId = useMemo(() => {
     const counts = {};
@@ -397,6 +486,26 @@ function AdminDashboard() {
     }
   }
 
+  async function handleQuickOrderStatus(order, status) {
+    if (status === 'dibatalkan' && !window.confirm(`Batalkan order #${order.orderNumber || order.id}?`)) {
+      return;
+    }
+
+    try {
+      await updateOrderById(order.id, { status });
+      setOrderFeedback(`Order #${order.orderNumber || '-'} → ${status}.`);
+    } catch (error) {
+      setOrderFeedback(error.message || 'Update status gagal.');
+    }
+  }
+
+  function openOrderEditor(order) {
+    setSelectedOrderId(order.id);
+    setEditForm(buildEditForm(order));
+    setOrderFeedback('');
+    setOrderEditorOpen(true);
+  }
+
   async function handleDeleteOrder() {
     if (!selectedOrderId) {
       return;
@@ -414,6 +523,7 @@ function AdminDashboard() {
     try {
       await deleteOrderById(selectedOrderId);
       setOrderFeedback('Order berhasil dihapus.');
+      setOrderEditorOpen(false);
       setSelectedOrderId(null);
       setEditForm(EMPTY_ORDER_FORM);
     } catch (error) {
@@ -423,7 +533,40 @@ function AdminDashboard() {
     }
   }
 
+  const visibleMenus = useMemo(() => {
+    const keyword = menuSearch.trim().toLowerCase();
+    return (hasRemoteMenus ? rawMenus : menuItems).filter((menu) => {
+      if (menuFilter === 'aktif' && menu.isActive === false) return false;
+      if (menuFilter === 'nonaktif' && menu.isActive !== false) return false;
+      return !keyword || menu.name.toLowerCase().includes(keyword);
+    });
+  }, [hasRemoteMenus, menuFilter, menuItems, menuSearch, rawMenus]);
+
+  async function handleQuickUpdateMenu(menu, patch) {
+    if (!hasRemoteMenus) {
+      setMenuFeedback('Import menu bawaan dulu supaya bisa diedit langsung.');
+      return;
+    }
+
+    try {
+      await updateMenuById(menu.id, { ...menu, ...patch });
+      setMenuFeedback(`${menu.name} tersimpan.`);
+    } catch (error) {
+      setMenuFeedback(error.message || 'Simpan menu gagal.');
+    }
+  }
+
+  function handleQuickNumberBlur(menu, key, event) {
+    const value = Number(event.target.value);
+    if (event.target.value === '' || value === Number(menu[key] || 0)) {
+      event.target.value = menu[key] || 0;
+      return;
+    }
+    handleQuickUpdateMenu(menu, { [key]: value });
+  }
+
   function resetMenuForm() {
+    setMenuEditorOpen(true);
     setSelectedMenuId(null);
     setIsCreatingMenu(true);
     setMenuForm({
@@ -437,6 +580,21 @@ function AdminDashboard() {
       ...current,
       [key]: value
     }));
+  }
+
+  async function handlePickMenuPhoto(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setPhotoProcessing(true);
+    try {
+      updateMenuFormField('photoUrl', await compressImage(file));
+    } catch {
+      setMenuFeedback('Foto gagal diproses. Coba file JPG/PNG lain.');
+    } finally {
+      setPhotoProcessing(false);
+    }
   }
 
   async function handleSaveMenu(event) {
@@ -477,10 +635,9 @@ function AdminDashboard() {
 
     try {
       await deleteMenuById(selectedMenuId);
-      setSelectedMenuId(null);
-      setIsCreatingMenu(true);
-      setMenuFeedback('Menu berhasil dihapus.');
       resetMenuForm();
+      setMenuEditorOpen(false);
+      setMenuFeedback('Menu berhasil dihapus.');
     } catch (error) {
       setMenuFeedback(error.message || 'Hapus menu gagal.');
     } finally {
@@ -503,6 +660,7 @@ function AdminDashboard() {
   }
 
   function handleSelectMenuCard(menu) {
+    setMenuEditorOpen(true);
     if (hasRemoteMenus) {
       setIsCreatingMenu(false);
       setSelectedMenuId(menu.id);
@@ -542,26 +700,26 @@ function AdminDashboard() {
       </header>
 
       <section className="dashboard-overview">
-        <article className="dashboard-metric">
-          <span>Total order</span>
-          <strong>{orders.length}</strong>
-        </article>
-        <article className="dashboard-metric">
-          <span>Order baru</span>
-          <strong>{orders.filter((order) => getOrderStatus(order) === 'baru').length}</strong>
-        </article>
-        <article className="dashboard-metric">
-          <span>Diproses</span>
-          <strong>{orders.filter((order) => getOrderStatus(order) === 'diproses').length}</strong>
-        </article>
-        <article className="dashboard-metric">
-          <span>Selesai</span>
-          <strong>{orders.filter((order) => getOrderStatus(order) === 'selesai').length}</strong>
-        </article>
-        <article className="dashboard-metric">
-          <span>Dibatalkan</span>
-          <strong>{orders.filter((order) => getOrderStatus(order) === 'dibatalkan').length}</strong>
-        </article>
+        {ORDER_METRICS.map(([status, label]) => (
+          <button
+            type="button"
+            key={status}
+            className={`dashboard-metric is-clickable ${
+              activeSection === 'orders' && filterStatus === status ? 'active' : ''
+            }`}
+            onClick={() => {
+              setActiveSection('orders');
+              setFilterStatus(status);
+            }}
+          >
+            <span>{label}</span>
+            <strong>
+              {status === 'semua'
+                ? orders.length
+                : orders.filter((order) => getOrderStatus(order) === status).length}
+            </strong>
+          </button>
+        ))}
         <article className="dashboard-metric">
           <span>Total menu aktif</span>
           <strong>{menuItems.length}</strong>
@@ -590,7 +748,135 @@ function AdminDashboard() {
         >
           Analitik
         </button>
+        <button
+          type="button"
+          className={`dashboard-section-tab ${activeSection === 'pengaturan' ? 'active' : ''}`}
+          onClick={() => setActiveSection('pengaturan')}
+        >
+          Pengaturan
+        </button>
       </section>
+
+      {activeSection === 'pengaturan' ? (
+        <section className="dashboard-content-section">
+          <div className="dashboard-section-heading">
+            <div>
+              <p className="admin-eyebrow dashboard-section-eyebrow">Pengaturan Toko</p>
+              <h2>Info toko di halaman publik</h2>
+            </div>
+            <p className="dashboard-helper-text">
+              Semua yang diubah di sini langsung tampil di website: jam buka, alamat, nomor WhatsApp, dan ongkir.
+            </p>
+          </div>
+
+          <section className={`dashboard-section-card store-status-card ${storeSettings.isClosed ? 'is-closed' : ''}`}>
+            <div>
+              <h2>{storeSettings.isClosed ? '🔴 Toko sedang TUTUP' : '🟢 Toko BUKA'}</h2>
+              <p className="dashboard-helper-text">
+                {storeSettings.isClosed
+                  ? 'Pelanggan tidak bisa mengirim pesanan sampai toko dibuka lagi.'
+                  : 'Pakai tombol ini kalau libur mendadak atau bahan habis.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className={storeSettings.isClosed ? 'admin-primary-button' : 'dashboard-link-button danger'}
+              onClick={handleToggleClosed}
+            >
+              {storeSettings.isClosed ? 'Buka Toko Sekarang' : 'Tutup Toko Hari Ini'}
+            </button>
+          </section>
+
+          <section className="dashboard-section-card">
+            <form className="dashboard-form dashboard-section-padding" style={{ paddingTop: 24, paddingBottom: 24 }} onSubmit={handleSaveSettings}>
+              <label>
+                Hari Buka
+                <input
+                  type="text"
+                  value={settingsForm.hariBuka}
+                  onChange={(event) => updateSettingsField('hariBuka', event.target.value)}
+                  placeholder="Senin–Kamis & Sabtu–Minggu"
+                />
+              </label>
+              <label>
+                Jam Buka
+                <input
+                  type="text"
+                  value={settingsForm.jamBuka}
+                  onChange={(event) => updateSettingsField('jamBuka', event.target.value)}
+                  placeholder="15.00 – 20.00 WIB"
+                />
+              </label>
+              <label>
+                Hari Libur
+                <input
+                  type="text"
+                  value={settingsForm.hariLibur}
+                  onChange={(event) => updateSettingsField('hariLibur', event.target.value)}
+                  placeholder="Jumat (kosongkan jika buka setiap hari)"
+                />
+              </label>
+              <label>
+                Ongkir Delivery (Rp)
+                <input
+                  type="number"
+                  min="0"
+                  step="1000"
+                  value={settingsForm.ongkir}
+                  onChange={(event) => updateSettingsField('ongkir', event.target.value)}
+                />
+              </label>
+              <label>
+                No. WhatsApp Penerima Order
+                <input
+                  type="tel"
+                  value={settingsForm.waOrder}
+                  onChange={(event) => updateSettingsField('waOrder', event.target.value)}
+                  placeholder="08xx atau 628xx"
+                  required
+                />
+                <small>Pesanan pelanggan dikirim ke nomor ini.</small>
+              </label>
+              <label>
+                Telepon yang Ditampilkan
+                <input
+                  type="text"
+                  value={settingsForm.teleponTampil}
+                  onChange={(event) => updateSettingsField('teleponTampil', event.target.value)}
+                />
+              </label>
+              <label className="dashboard-form-span">
+                Alamat
+                <textarea
+                  value={settingsForm.alamat}
+                  onChange={(event) => updateSettingsField('alamat', event.target.value)}
+                />
+              </label>
+              <label className="dashboard-form-span">
+                Pesan Saat Toko Tutup
+                <input
+                  type="text"
+                  value={settingsForm.closedMessage}
+                  onChange={(event) => updateSettingsField('closedMessage', event.target.value)}
+                />
+              </label>
+
+              {settingsFeedback ? <p className="dashboard-feedback">{settingsFeedback}</p> : null}
+
+              <div className="dashboard-form-actions">
+                <button type="submit" className="admin-primary-button" disabled={savingSettings || !settingsDraft}>
+                  {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan'}
+                </button>
+                {settingsDraft ? (
+                  <button type="button" className="dashboard-link-button" onClick={() => setSettingsDraft(null)}>
+                    Batalkan Perubahan
+                  </button>
+                ) : null}
+              </div>
+            </form>
+          </section>
+        </section>
+      ) : null}
 
       {activeSection === 'orders' ? (
         <section className="dashboard-content-section">
@@ -604,12 +890,20 @@ function AdminDashboard() {
             </p>
           </div>
 
-          <section className="dashboard-grid">
+          <section>
             <div className="dashboard-list">
               <div className="dashboard-list-header">
                 <h2>Daftar Order</h2>
                 <div className="menu-inline-actions">
+                  <input
+                    type="search"
+                    className="order-search"
+                    placeholder="Cari nama / WA / no. order..."
+                    value={orderSearch}
+                    onChange={(event) => setOrderSearch(event.target.value)}
+                  />
                   <select value={filterStatus} onChange={(event) => setFilterStatus(event.target.value)}>
+                    <option value="aktif">Perlu diproses</option>
                     <option value="semua">Semua status</option>
                     <option value="pending">Pending</option>
                     <option value="baru">Baru</option>
@@ -649,7 +943,8 @@ function AdminDashboard() {
                   type="button"
                   className="dashboard-link-button"
                   onClick={() => {
-                    setFilterStatus('semua');
+                    setFilterStatus('aktif');
+                    setOrderSearch('');
                     setFilterDateFrom('');
                     setFilterDateTo('');
                   }}
@@ -657,6 +952,10 @@ function AdminDashboard() {
                   Reset Filter
                 </button>
               </div>
+
+              {orderFeedback && !orderEditorOpen ? (
+                <p className="menu-table-feedback" style={{ padding: '12px 24px 0' }}>{orderFeedback}</p>
+              ) : null}
 
               {loadingOrders ? <p style={{ padding: '0 24px 24px' }}>Memuat order...</p> : null}
               {!loadingOrders && filteredOrders.length === 0 ? (
@@ -666,17 +965,10 @@ function AdminDashboard() {
               <div className="dashboard-order-list">
                 {filteredOrders.map((order) => {
                   const orderStatus = getOrderStatus(order);
+                  const waLink = getWhatsAppLink(order.wa);
 
                   return (
-                    <button
-                      type="button"
-                      key={order.id}
-                      className={`dashboard-order-card ${selectedOrderId === order.id ? 'active' : ''}`}
-                      onClick={() => {
-                        setSelectedOrderId(order.id);
-                        setEditForm(buildEditForm(order));
-                      }}
-                    >
+                    <article key={order.id} className="dashboard-order-card">
                       <div className="dashboard-order-top">
                         <strong>#{order.orderNumber || '-'}</strong>
                         <span className={`status-badge status-${orderStatus}`}>
@@ -684,17 +976,44 @@ function AdminDashboard() {
                         </span>
                       </div>
                       <h3>{order.nama || 'Tanpa nama'}</h3>
-                      <p>{order.wa || '-'}</p>
-                      <p>{order.metode === 'delivery' ? 'Delivery' : 'Pickup'}</p>
-                      <p>Rp {formatCurrency(order.total)}</p>
-                      <small>{formatDate(order.createdAt)}</small>
-                    </button>
+                      <p>
+                        {order.wa || '-'} · {order.metode === 'delivery' ? 'Delivery' : 'Pickup'}
+                      </p>
+                      <p>
+                        <strong>Rp {formatCurrency(order.total)}</strong> · {formatDate(order.createdAt)}
+                      </p>
+                      {order.itemDetails?.length ? (
+                        <small>{order.itemDetails.map((item) => `${item.name} x${item.qty}`).join(', ')}</small>
+                      ) : null}
+                      <div className="order-quick-actions">
+                        {(QUICK_STATUS_ACTIONS[orderStatus] || []).map(([nextStatus, label]) => (
+                          <button
+                            type="button"
+                            key={nextStatus}
+                            className={`dashboard-link-button ${nextStatus === 'dibatalkan' ? 'danger' : ''}`}
+                            onClick={() => handleQuickOrderStatus(order, nextStatus)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                        {waLink ? (
+                          <a href={waLink} target="_blank" rel="noreferrer" className="dashboard-link-button">
+                            💬 WA
+                          </a>
+                        ) : null}
+                        <button type="button" className="dashboard-link-button" onClick={() => openOrderEditor(order)}>
+                          Detail
+                        </button>
+                      </div>
+                    </article>
                   );
                 })}
               </div>
             </div>
 
-            <div className="dashboard-editor">
+            {orderEditorOpen ? (
+            <div className="menu-modal-backdrop" onClick={() => setOrderEditorOpen(false)}>
+            <div className="dashboard-editor menu-modal" onClick={(event) => event.stopPropagation()}>
               <div className="dashboard-editor-header">
                 <h2>Edit Order</h2>
                 {selectedOrder ? (
@@ -845,11 +1164,16 @@ function AdminDashboard() {
                       >
                         {orderBusyAction === 'delete' ? 'Menghapus...' : 'Hapus Order'}
                       </button>
+                      <button type="button" className="dashboard-link-button" onClick={() => setOrderEditorOpen(false)}>
+                        Tutup
+                      </button>
                     </div>
                   </form>
                 </>
               )}
             </div>
+            </div>
+            ) : null}
           </section>
         </section>
       ) : null}
@@ -862,7 +1186,7 @@ function AdminDashboard() {
               <h2>Tambah, ubah, dan rapikan katalog menu</h2>
             </div>
             <p className="dashboard-helper-text">
-              Tambah, ubah, dan hapus menu tanpa hardcode. Isi `Foto URL` jika memakai gambar, atau kosongkan supaya tampilan publik otomatis memakai emoji.
+              Tambah, ubah, dan hapus menu tanpa hardcode. Upload foto langsung dari HP/laptop, atau kosongkan supaya tampilan publik otomatis memakai emoji.
             </p>
           </div>
 
@@ -904,31 +1228,100 @@ function AdminDashboard() {
               </p>
             ) : null}
 
-            <div className="menu-management-grid">
-              <div className="menu-card-list">
-                {(hasRemoteMenus ? rawMenus : menuItems).map((menu) => (
-                  <button
-                    type="button"
-                    key={menu.id}
-                    className={`menu-card ${selectedMenuId === menu.id ? 'active' : ''}`}
-                    onClick={() => handleSelectMenuCard(menu)}
-                  >
-                    <div className="menu-thumb">
-                      <MenuVisual menu={menu} fallbackEmoji={getDefaultMenuEmoji()} />
-                    </div>
-                    <div className="menu-card-content">
-                      <div className="dashboard-order-top">
-                        <strong>{menu.name}</strong>
-                        {menu.isSpecial ? <span className="status-badge status-baru">Unggulan</span> : null}
-                      </div>
-                      <p>Rp {formatCurrency(menu.price)}</p>
-                      <small>Terjual: {salesByMenuId[menu.id] || 0}x</small>
-                    </div>
-                  </button>
-                ))}
+            <div className="menu-table-wrap">
+              <div className="menu-table-toolbar">
+                <input
+                  type="search"
+                  placeholder="Cari menu..."
+                  value={menuSearch}
+                  onChange={(event) => setMenuSearch(event.target.value)}
+                />
+                <select value={menuFilter} onChange={(event) => setMenuFilter(event.target.value)}>
+                  <option value="semua">Semua</option>
+                  <option value="aktif">Aktif</option>
+                  <option value="nonaktif">Nonaktif</option>
+                </select>
+                {menuFeedback && !menuEditorOpen ? <span className="menu-table-feedback">{menuFeedback}</span> : null}
               </div>
 
-              <div className="dashboard-editor menu-editor">
+              <table className="menu-table">
+                <thead>
+                  <tr>
+                    <th>Menu</th>
+                    <th>Harga (Rp)</th>
+                    <th>Urutan</th>
+                    <th>Unggulan</th>
+                    <th>Aktif</th>
+                    <th>Terjual</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleMenus.map((menu) => (
+                    <tr key={menu.id} className={menu.isActive === false ? 'is-inactive' : ''}>
+                      <td>
+                        <div className="menu-table-name">
+                          <div className="menu-thumb">
+                            <MenuVisual menu={menu} fallbackEmoji={getDefaultMenuEmoji()} />
+                          </div>
+                          <strong>{menu.name}</strong>
+                        </div>
+                      </td>
+                      <td>
+                        <input
+                          key={`price-${menu.id}-${menu.price}`}
+                          type="number"
+                          min="0"
+                          step="500"
+                          defaultValue={menu.price}
+                          aria-label={`Harga ${menu.name}`}
+                          onBlur={(event) => handleQuickNumberBlur(menu, 'price', event)}
+                          onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          key={`sort-${menu.id}-${menu.sortOrder}`}
+                          type="number"
+                          className="menu-table-short"
+                          defaultValue={menu.sortOrder}
+                          aria-label={`Urutan ${menu.name}`}
+                          onBlur={(event) => handleQuickNumberBlur(menu, 'sortOrder', event)}
+                          onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(menu.isSpecial)}
+                          aria-label={`Unggulan ${menu.name}`}
+                          onChange={(event) => handleQuickUpdateMenu(menu, { isSpecial: event.target.checked })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={menu.isActive !== false}
+                          aria-label={`Aktif ${menu.name}`}
+                          onChange={(event) => handleQuickUpdateMenu(menu, { isActive: event.target.checked })}
+                        />
+                      </td>
+                      <td>{salesByMenuId[menu.id] || 0}x</td>
+                      <td>
+                        <button type="button" className="dashboard-link-button" onClick={() => handleSelectMenuCard(menu)}>
+                          Edit
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {visibleMenus.length === 0 ? <p className="dashboard-helper-text">Tidak ada menu yang cocok.</p> : null}
+            </div>
+
+            {menuEditorOpen ? (
+            <div className="menu-modal-backdrop" onClick={() => setMenuEditorOpen(false)}>
+              <div className="dashboard-editor menu-editor menu-modal" onClick={(event) => event.stopPropagation()}>
                 <div className="dashboard-editor-header">
                   <h2>{selectedMenuId && !isCreatingMenu ? 'Edit Menu' : 'Tambah Menu'}</h2>
                   {selectedMenuId && !isCreatingMenu ? <span>ID: {selectedMenuId}</span> : null}
@@ -971,19 +1364,36 @@ function AdminDashboard() {
                       onChange={(event) => updateMenuFormField('sortOrder', Number(event.target.value))}
                     />
                   </label>
-                  <label className="dashboard-form-span">
-                    Foto URL
+                  <div className="dashboard-form-span menu-photo-field">
+                    <span>Foto Menu</span>
+                    <div className="menu-photo-row">
+                      <div className="menu-thumb">
+                        <MenuVisual key={menuForm.photoUrl} menu={menuForm} fallbackEmoji={getDefaultMenuEmoji()} />
+                      </div>
+                      <div className="menu-inline-actions">
+                        <label className="dashboard-link-button">
+                          {photoProcessing ? 'Memproses...' : '📷 Pilih Foto'}
+                          <input type="file" accept="image/*" hidden onChange={handlePickMenuPhoto} disabled={photoProcessing} />
+                        </label>
+                        {menuForm.photoUrl ? (
+                          <button
+                            type="button"
+                            className="dashboard-link-button danger"
+                            onClick={() => updateMenuFormField('photoUrl', '')}
+                          >
+                            Hapus Foto
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
                     <input
                       type="url"
-                      value={menuForm.photoUrl}
+                      value={menuForm.photoUrl.startsWith('data:') ? '' : menuForm.photoUrl}
                       onChange={(event) => updateMenuFormField('photoUrl', event.target.value)}
-                      placeholder="https://..."
+                      placeholder={menuForm.photoUrl.startsWith('data:') ? 'Foto hasil upload dipakai' : 'atau tempel link gambar: https://...'}
                     />
-                    <small>
-                      Harus berupa link gambar langsung, misalnya `.jpg`, `.png`, atau URL file dari Firebase
-                      Storage. Link halaman web biasa tidak bisa dipakai di `img src`.
-                    </small>
-                  </label>
+                    <small>Foto otomatis dikecilkan. Kosongkan foto supaya tampil emoji.</small>
+                  </div>
                   <label className="dashboard-form-span">
                     Deskripsi
                     <textarea
@@ -1024,8 +1434,8 @@ function AdminDashboard() {
                             ? 'Update Menu'
                             : 'Tambah Menu'}
                     </button>
-                    <button type="button" className="dashboard-link-button" onClick={resetMenuForm}>
-                      Reset Form
+                    <button type="button" className="dashboard-link-button" onClick={() => setMenuEditorOpen(false)}>
+                      Tutup
                     </button>
                     <button
                       type="button"
@@ -1039,6 +1449,7 @@ function AdminDashboard() {
                 </form>
               </div>
             </div>
+            ) : null}
           </section>
         </section>
       ) : null}

@@ -1,4 +1,7 @@
+import { useStoreSettings } from '../context/SettingsContext';
+
 function Footer() {
+  const { alamat, teleponTampil, hariBuka, jamBuka, hariLibur } = useStoreSettings();
   return (
     <footer style={{ background: '#1E0A02', color: '#E8D5B0' }}>
 
@@ -16,11 +19,11 @@ function Footer() {
             {/* Info Lokasi */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {[
-                { icon: '📍', label: 'Alamat', val: 'Jl. H. Aba, RT.006/RW.003, Panunggangan Utara, Kec. Pinang, Kota Tangerang, Banten 15143' },
-                { icon: '📞', label: 'Telepon / WhatsApp', val: '0896-6375-8497 / +62 896-6732-9000' },
-                { icon: '🕐', label: 'Jam Buka', val: 'Senin–Kamis & Sabtu–Minggu\n15.00 – 20.00 WIB' },
-                { icon: '🔴', label: 'Hari Libur', val: 'Jumat' },
-              ].map(({ icon, label, val }) => (
+                { icon: '📍', label: 'Alamat', val: alamat },
+                { icon: '📞', label: 'Telepon / WhatsApp', val: teleponTampil },
+                { icon: '🕐', label: 'Jam Buka', val: `${hariBuka}\n${jamBuka}` },
+                { icon: '🔴', label: 'Hari Libur', val: hariLibur },
+              ].filter(({ val }) => val).map(({ icon, label, val }) => (
                 <div key={label} style={{ display: 'flex', gap: 12, background: 'rgba(255,255,255,0.06)', borderRadius: 12, padding: '1rem 1.2rem', alignItems: 'flex-start' }}>
                   <div style={{ fontSize: '1.3rem', flexShrink: 0, marginTop: 2 }}>{icon}</div>
                   <div>
@@ -62,8 +65,11 @@ function Footer() {
       {/* FOOTER BAWAH */}
       <div style={{ textAlign: 'center', padding: '2rem 1.5rem', fontSize: '0.82rem', fontStyle: 'italic' }}>
         <p style={{ fontFamily: 'Georgia,serif', fontSize: '1.2rem', color: '#E8D5B0', marginBottom: '0.4rem' }}>Kedai Cigemuk</p>
-        <p>📍 Jl. H. Aba RT.006/RW.003, Panunggangan Utara, Kec. Pinang, Kota Tangerang 15143</p>
-        <p style={{ marginTop: '0.3rem' }}>📞 0896-6375-8497 &nbsp;|&nbsp; 🕐 Senin–Kamis & Sabtu–Minggu 15.00–20.00 &nbsp;|&nbsp; Libur Jumat</p>
+        <p>📍 {alamat}</p>
+        <p style={{ marginTop: '0.3rem' }}>
+          📞 {teleponTampil} &nbsp;|&nbsp; 🕐 {hariBuka} {jamBuka}
+          {hariLibur ? <> &nbsp;|&nbsp; Libur {hariLibur}</> : null}
+        </p>
         <p style={{ marginTop: '0.8rem', fontSize: '0.72rem', opacity: 0.5 }}>© 2025 Kedai Cigemuk. All rights reserved.</p>
       </div>
 
