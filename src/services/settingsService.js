@@ -13,7 +13,7 @@ export const DEFAULT_STORE_SETTINGS = {
   ongkir: 20000,
   grabUrl: 'https://app.grab.com/s/Fm1c6ymA',
   gojekUrl: 'https://gofood.link/a/Rdz2Hzw',
-  shopeeUrl: '',
+  shopeeUrl: 'https://spf.shopee.co.id/7Ag45cw1UK',
   isClosed: false,
   closedMessage: 'Maaf, hari ini kami sedang tutup. Silakan pesan lagi besok ya!'
 };
