@@ -1,7 +1,14 @@
 import { useStoreSettings } from '../context/SettingsContext';
 
+const PLATFORMS = [
+  ['grabUrl', 'GrabFood', '#00B14F'],
+  ['gojekUrl', 'GoFood', '#EE2737'],
+  ['shopeeUrl', 'ShopeeFood', '#EE4D2D'],
+];
+
 function Hero() {
-  const { jamBuka, hariLibur, isClosed } = useStoreSettings();
+  const settings = useStoreSettings();
+  const { jamBuka, hariLibur, isClosed } = settings;
   function scrollTo(id) { document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }); }
   return (
     <section style={{ minHeight:'92vh',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',textAlign:'center',padding:'3rem 1.5rem',background:'#F5EDD6' }}>
@@ -23,6 +30,14 @@ function Hero() {
       <div style={{ display:'flex',gap:'0.8rem',justifyContent:'center',flexWrap:'wrap',padding:'0 1rem' }}>
         <button onClick={() => scrollTo('menu')} style={{ background:'#C4703F',color:'#F5EDD6',border:'none',padding:'12px 24px',fontFamily:'Georgia,serif',fontSize:'0.95rem',fontWeight:600,borderRadius:100,cursor:'pointer' }}>Lihat Menu</button>
         <button onClick={() => scrollTo('order')} style={{ background:'transparent',color:'#C4703F',border:'2px solid #C4703F',padding:'10px 24px',fontFamily:'Georgia,serif',fontSize:'0.95rem',borderRadius:100,cursor:'pointer' }}>Pesan Sekarang</button>
+      </div>
+      <div style={{ display:'flex',gap:'0.8rem',justifyContent:'center',flexWrap:'wrap',padding:'0 1rem',marginTop:'0.8rem' }}>
+        {PLATFORMS.filter(([key]) => settings[key]).map(([key, label, color]) => (
+          <a key={key} href={settings[key]} target="_blank" rel="noopener noreferrer" style={{ background:color,color:'#fff',padding:'12px 24px',fontFamily:'Georgia,serif',fontSize:'0.95rem',fontWeight:600,borderRadius:100,textDecoration:'none' }}>{label}</a>
+        ))}
+        {settings.waOrder && (
+          <a href={`https://wa.me/${settings.waOrder}`} target="_blank" rel="noopener noreferrer" style={{ background:'#25D366',color:'#fff',padding:'12px 24px',fontFamily:'Georgia,serif',fontSize:'0.95rem',fontWeight:600,borderRadius:100,textDecoration:'none' }}>WhatsApp</a>
+        )}
       </div>
     </section>
   );

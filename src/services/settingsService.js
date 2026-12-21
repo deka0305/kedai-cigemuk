@@ -11,6 +11,9 @@ export const DEFAULT_STORE_SETTINGS = {
   teleponTampil: '0896-6375-8497 / +62 896-6732-9000',
   waOrder: '6289667329000',
   ongkir: 20000,
+  grabUrl: 'https://app.grab.com/s/Fm1c6ymA',
+  gojekUrl: 'https://gofood.link/a/Rdz2Hzw',
+  shopeeUrl: '',
   isClosed: false,
   closedMessage: 'Maaf, hari ini kami sedang tutup. Silakan pesan lagi besok ya!'
 };

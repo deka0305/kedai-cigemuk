@@ -852,6 +852,17 @@ function AdminDashboard() {
                   onChange={(event) => updateSettingsField('alamat', event.target.value)}
                 />
               </label>
+              {[['grabUrl', 'Link GrabFood'], ['gojekUrl', 'Link GoFood'], ['shopeeUrl', 'Link ShopeeFood']].map(([key, label]) => (
+                <label key={key}>
+                  {label}
+                  <input
+                    type="url"
+                    value={settingsForm[key] || ''}
+                    onChange={(event) => updateSettingsField(key, event.target.value)}
+                    placeholder="https://..."
+                  />
+                </label>
+              ))}
               <label className="dashboard-form-span">
                 Pesan Saat Toko Tutup
                 <input
